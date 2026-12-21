@@ -1339,7 +1339,20 @@ function renderSettings(el) {
     <button class="btn ghost" id="watchTest" style="margin-top:10px">立即扫描一次</button>
   </div>
   <div class="card">
-    <h3>手环数据（转发截图即可）</h3>
+    <h3>手环自动采集（华为手环 11 / Gadgetbridge）</h3>
+    <div class="muted" style="line-height:1.9;margin-bottom:10px">
+      手机装 <b>Gadgetbridge</b>（开源、无账号无令牌）→ 配对手环 → 开启「自动导出数据库」到下面这个目录 →
+      工作台每 2 分钟自动扫、自动解析入库（运动 / 睡眠 / 体重 / 心率 / HRV / 血氧 / 压力），<b>装好之后每晚零手动</b>。<br>
+      <span id="gbStatus" class="muted">状态读取中…</span>
+    </div>
+    <div class="form-item"><label>自动导出目录（每行一个，手机导出的 .db 会同步到这里）</label>
+      <input type="text" id="stGBWatch" value="${esc((st.gbWatchDirs || []).join('\n'))}" placeholder="如 E:\\手机同步\\Gadgetbridge"></div>
+    <button class="btn" id="gbSave" style="margin-top:10px">保存自动采集目录</button>
+    <button class="btn ghost" id="gbScan" style="margin-top:10px">立即扫描一次</button>
+    <div class="muted" style="margin-top:10px">装 App / 配对 / 开导出的完整步骤见项目根目录《华为手环11直连方案.md》第五节。手环没电或忘导出时，下面截图通道照常兜底。</div>
+  </div>
+  <div class="card">
+    <h3>手环数据（转发截图兜底）</h3>
     <div class="muted" style="line-height:1.9">
       运动、睡眠、体重、心率、HRV、血氧、压力——<b>把华为手环 App 里的卡片截图转发到「文件传输助手」</b>即可，
       夜间自动整理会看图读全字段入账（深睡 / REM / 静息心率 / 睡眠效率 / 评分 / 步数 / 活动消耗等）。<br>
@@ -1402,6 +1415,27 @@ function renderSettings(el) {
     try {
       const r = await api('/api/auto-import', {});
       toast(r.imported.length ? '新采集 ' + r.imported.length + ' 张照片' : '没有新照片');
+    } catch (e) { toast('扫描失败：' + e.message); }
+  };
+  const gbStatus = el.querySelector('#gbStatus');
+  const gbRefresh = async () => {
+    try {
+      const r = await api('/api/gadgetbridge');
+      const dirs = r.dirs || [];
+      gbStatus.textContent = `已配 ${dirs.length} 个目录，其中 ${dirs.filter(d => d.dbs > 0).length} 个有数据库，累计已解析 ${r.importedCount} 个` + (r.hint ? ' · ' + r.hint : '');
+    } catch (e) { gbStatus.textContent = '状态读取失败：' + e.message; }
+  };
+  gbRefresh();
+  el.querySelector('#gbSave').onclick = async () => {
+    st.gbWatchDirs = el.querySelector('#stGBWatch').value.split('\n').map(s => s.trim()).filter(Boolean);
+    await saveFile('settings', st); toast(st.gbWatchDirs.length ? '自动采集目录已保存，通道已激活' : '已清空，通道休眠（走截图兜底）');
+    gbRefresh();
+  };
+  el.querySelector('#gbScan').onclick = async () => {
+    try {
+      const r = await api('/api/gadgetbridge', {});
+      toast(r.imported && r.imported.length ? '解析入库 ' + r.imported.length + ' 项' : (r.hint || '没有新数据库'));
+      gbRefresh();
     } catch (e) { toast('扫描失败：' + e.message); }
   };
   el.querySelector('#aiSave').onclick = async () => {
