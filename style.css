@@ -342,3 +342,9 @@ canvas { max-width: 100%; }
 .nutri-trace .t-note { color: #a89a7a; font-size: 10.5px; padding-top: 2px; }
 table.nutri-tbl { margin-top: 4px; font-size: 13px; }
 table.nutri-tbl tr.grp td { background: var(--green-soft); color: var(--green-deep); font-weight: 700; text-align: left; font-size: 12.5px; }
+/* 呼吸治疗卡（瑞迈特，只展示） */
+#respCard .resp-tbl { font-size: 12.5px; }
+#respCard .resp-tbl th { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+#respCard .resp-tbl td { white-space: nowrap; }
+#respCard .resp-tbl tr.cur td { background: var(--green-soft); font-weight: 600; }
+#respCard .stat-cards { grid-template-columns: repeat(4, 1fr); }

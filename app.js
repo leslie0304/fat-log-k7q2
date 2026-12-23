@@ -352,6 +352,31 @@ function labStatus(k, v) {
   return ok ? 'good' : 'bad';
 }
 function metricsOf(date) { return (S.metrics || []).filter(m => m.date === date); }
+/* 呼吸治疗报告卡（瑞迈特呼吸机 / 华为睡眠呼吸治疗报告卡）：从 note 文本解析结构化字段。
+   note 格式各日略有差异（氧气量/漏气量、AHI 下标有无），故逐项宽松正则，取不到返回 null。 */
+function respRows() {
+  const grab = (s, re) => { const m = s.match(re); return m ? +m[1] : null; };
+  return (S.metrics || []).filter(m => /呼吸治疗|呼吸机|AHI/.test(m.note || ''))
+    .map(m => {
+      const n = m.note || '';
+      /* AI/HI/CAI 只在「AHI值（AIx/HIy/CAIz）」括号内抓，避免误匹配「AHI20/20」满分指标的子串 HI20 */
+      const seg = (n.match(/AHI\s*[0-9.]+\s*[（(]([^）)]*)[）)]/) || [])[1] || '';
+      return {
+        date: m.date,
+        score: grab(n, /评分\s*(\d+)\s*\/\s*100/),
+        useMin: grab(n, /使用时间\s*(\d+)\s*\/\s*60/),
+        ahi: grab(n, /AHI\s*([0-9.]+)\s*[（(]/),
+        ai: grab(seg, /AI\s*([0-9.]+)/),
+        hi: grab(seg, /HI\s*([0-9.]+)/),
+        cai: grab(seg, /CAI\s*([0-9.]+)/),
+        ipap: grab(n, /吸气压力(?:95)?\s*(?:=\s*)?([0-9.]+)/),
+        epap: grab(n, /呼气压力(?:95)?\s*(?:=\s*)?([0-9.]+)/),
+        leak: grab(n, /平均漏气(?:量)?\s*([0-9.]+)/),
+        spo2: grab(n, /平均血氧饱和度\s*(\d+)/)
+      };
+    })
+    .sort((a, b) => a.date < b.date ? -1 : 1);
+}
 function latestMetric(date) {
   const arr = (S.metrics || []).filter(m => m.date <= date && (m.sbp || m.waist || m.hr));
   return arr.length ? arr[arr.length - 1] : null;
@@ -815,6 +840,7 @@ function renderDash(el) {
           <div class="pill"><div class="k">距目标</div><div class="v">${Math.max(0, w - (+st.targetWeight || 75)).toFixed(1)}<em> kg</em></div></div>
         </div>
       </div>
+      ${renderRespCard()}
       <div class="card">
         <h3>当日活动 <span class="link" data-go="train">记录 ›</span></h3>
         <div class="ring-wrap">
@@ -1088,6 +1114,44 @@ function huaweiSleepPanel(sleeps) {
       夜间心率 ${s.peakHR ?? '—'} 次/分 ·
       建议：${s.score >= 80 ? '睡眠质量良好，保持作息。' : s.score >= 70 ? '尚可，争取把入睡时间提前到 23:30 前。' : '评分偏低，重点是固定入睡时间与睡前 90 分钟不看屏幕。'}
     </div>
+  </div>`;
+}
+
+/* ============ 呼吸治疗卡（瑞迈特呼吸机 · 只展示趋势，不作医学解读） ============
+   数据来自「华为睡眠呼吸治疗报告卡」截图，夜间整理写入 metrics.json 的 note，
+   由 respRows() 解析。治疗参数异常与否请遵医嘱，本卡只如实呈现与画趋势。 */
+function renderRespCard() {
+  const rows = respRows();
+  if (!rows.length) return '';
+  const last = rows[rows.length - 1];
+  const v = (x, suffix) => x == null ? '—' : `${x}${suffix || ''}`;
+  const spark = (vals, color) => {
+    const nums = vals.filter(x => x != null);
+    if (nums.length < 2) return '';
+    const lo = Math.min(...nums), hi = Math.max(...nums), span = hi - lo || 1;
+    const pts = vals.map((x, i) => x == null ? '' : `${(i / (vals.length - 1) * 100).toFixed(1)},${(26 - (x - lo) / span * 22).toFixed(1)}`).filter(Boolean).join(' ');
+    return `<svg viewBox="0 0 100 30" preserveAspectRatio="none" style="width:100%;height:26px;display:block"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  };
+  return `
+  <div class="card" id="respCard">
+    <h3>🫁 呼吸治疗 <span class="muted" style="font-weight:400;font-size:12px">瑞迈特 · 截图转发入账</span></h3>
+    <div class="stat-cards" style="margin:8px 0 4px">
+      <div class="stat-card"><div class="v">${v(last.score)}</div><div class="k">治疗评分</div></div>
+      <div class="stat-card"><div class="v">${v(last.useMin)}<span style="font-size:12px">/60</span></div><div class="k">使用 分钟</div></div>
+      <div class="stat-card"><div class="v">${v(last.ahi)}</div><div class="k">AHI</div></div>
+      <div class="stat-card"><div class="v">${v(last.leak)}</div><div class="k">平均漏气 L/min</div></div>
+    </div>
+    <div class="muted" style="font-size:12px;margin:6px 0 2px">AHI 趋势（越低越好）· 最近 ${rows.length} 次</div>
+    ${spark(rows.map(r => r.ahi), '#3a7d5d')}
+    <div style="overflow-x:auto;margin-top:8px"><table class="resp-tbl">
+      <tr><th>日期</th><th>评分</th><th>使用</th><th>AHI</th><th>AI/HI/CAI</th><th>吸/呼压</th><th>漏气</th></tr>
+      ${rows.slice().reverse().map(r => `<tr class="${r.date === S.date ? 'cur' : ''}">
+        <td>${esc(r.date)}</td><td>${v(r.score)}</td><td>${v(r.useMin)}</td><td>${v(r.ahi)}</td>
+        <td>${r.ai != null || r.hi != null || r.cai != null ? `${v(r.ai)}/${v(r.hi)}/${v(r.cai)}` : '—'}</td>
+        <td>${r.ipap != null || r.epap != null ? `${v(r.ipap)}/${v(r.epap)}` : '—'}</td>
+        <td>${v(r.leak)}</td></tr>`).join('')}
+    </table></div>
+    <div class="muted" style="font-size:11.5px;margin-top:8px;line-height:1.6">仅作记录与趋势展示，不构成医学解读；治疗压力/参数调整请遵睡眠专科医嘱。</div>
   </div>`;
 }
 
